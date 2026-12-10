@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <title>SkyRadar Live – Flight Tracker</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script>
+    const cdn = 'https://' + ['unpkg', 'com'].join('.') + '/maplibre-gl@4.7.1/dist';
+
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = cdn + '/maplibre-gl.css';
+    document.head.appendChild(css);
+
+    const js = document.createElement('script');
+    js.src = cdn + '/maplibre-gl.js';
+    js.onload = () => initRadar();
+    document.head.appendChild(js);
+  </script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: #0b0f19; color: #007af5; overflow: hidden; }
+    #map { position: absolute; top: 0; bottom: 0; width: 100%; }
+
+    .top-bar {
+      position: absolute; top: 14px; left: 14px; right: 14px; z-index: 10;
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; pointer-events: none;
+    }
+    .top-bar > * { pointer-events: auto; }
+
+    .brand-search {
+      display: flex; align-items: center; background: rgba(15, 23, 42, 0.92);
+      border: 1px solid #334155; border-radius: 10px; padding: 6px 12px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45); backdrop-filter: blur(8px);
+      width: 360px; max-width: 100%; position: relative;
+    }
+    .brand-logo {
+      font-weight: 800; color: #facc15; margin-right: 10px; font-size: 15px;
+      letter-spacing: 0.5px; display: flex; align-items: center; gap: 5px;
+    }
+    #searchInput {
+      background: transparent; border: none; color: #fff; outline: none;
+      width: 100%; font-size: 14px;
+    }
+    #searchInput::placeholder { color: #94a3b8; }
+
+    #searchResults {
+      position: absolute; top: 46px; left: 0; right: 0;
+      background: rgba(15, 23, 42, 0.96); border: 1px solid #334155;
+      border-radius: 10px; max-height: 280px; overflow-y: auto; display: none;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.6); z-index: 20;
+    }
+    .search-item {
+      padding: 10px 12px; border-bottom: 1px solid #1e293b; cursor: pointer;
+      display: flex; justify-content: space-between; align-items: center; font-size: 13px;
+    }
+    .search-item:hover { background: #1e293b; }
+    .search-item:last-child { border-bottom: none; }
+
+    .stats-bar { display: flex; gap: 8px; flex-wrap: wrap; }
+    .stat-pill {
+      background: rgba(15, 23, 42, 0.9); border: 1px solid #334155;
+      padding: 8px 12px; border-radius: 10px; font-size: 12px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.35); backdrop-filter: blur(8px);
+    }
+    .stat-pill span { color: #facc15; font-weight: 700; }
+
+    .btn-control {
+      background: rgba(15, 23, 42, 0.92); border: 1px solid #334155; color: #f8fafc;
+      padding: 8px 12px; border-radius: 10px; cursor: pointer; font-size: 12px; font-weight: 600;
+      transition: 0.2s;
+    }
+    .btn-control:hover { background: #1e293b; border-color: #facc15; }
+    .btn-control.active { background: #facc15; color: #0f172a; border-color: #facc15; }
+
+    .top-widget {
+      position: absolute; top: 70px; right: 14px; z-index: 9;
+      width: 260px; background: rgba(15, 23, 42, 0.92);
+      border: 1px solid #334155; border-radius: 12px; padding: 12px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45); backdrop-filter: blur(8px);
+    }
+    .widget-header {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 12px; font-weight: 700; text-transform: uppercase; color: #facc15;
+      margin-bottom: 8px; letter-spacing: 0.5px;
+    }
+    .top-flight-row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 7px 8px; border-radius: 7px; cursor: pointer; font-size: 12px;
+      transition: 0.15s; border-bottom: 1px solid rgba(51,65,85,0.4);
+    }
+    .top-flight-row:last-child { border-bottom: none; }
+    .top-flight-row:hover { background: #1e293b; }
+    .badge-type {
+      background: #334155; color: #e2e8f0; padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: 600;
+    }
+    .badge-mil { background: #dc2626; color: #fff; }
+
+    .sidebar {
+      position: absolute; top: 70px; left: 14px; bottom: 20px; z-index: 9;
+      width: 340px; max-width: calc(100vw - 28px);
+      background: rgba(15, 23, 42, 0.95); border: 1px solid #334155;
+      border-radius: 14px; display: none; flex-direction: column;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.6); backdrop-filter: blur(10px);
+      overflow: hidden;
+    }
+    .sidebar-header {
+      background: linear-gradient(135deg, #1e293b, #0f172a);
+      padding: 16px; border-bottom: 1px solid #334155;
+      display: flex; justify-content: space-between; align-items: flex-start;
+    }
+    .flight-title { font-size: 22px; font-weight: 800; color: #facc15; }
+    .flight-sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+    .close-btn {
+      background: #334155; border: none; color: #fff; width: 28px; height: 28px;
+      border-radius: 50%; cursor: pointer; font-weight: bold;
+    }
+    .close-btn:hover { background: #ef4444; }
+
+    .sidebar-body { padding: 14px; overflow-y: auto; flex: 1; }
+    .plane-banner {
+      background: #1e293b; border-radius: 10px; padding: 14px; margin-bottom: 14px;
+      text-align: center; border: 1px solid #334155;
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
+    .data-box {
+      background: #1e293b; padding: 10px; border-radius: 8px; border: 1px solid #293548;
+    }
+    .data-label { font-size: 11px; color: #94a3b8; text-transform: uppercase; }
+    .data-val { font-size: 15px; font-weight: 700; color: #f8fafc; margin-top: 3px; }
+    .data-sub { font-size: 11px; color: #64748b; }
+
+    .plane-marker {
+      font-size: 20px;
+      cursor: pointer;
+      user-select: none;
+      line-height: 1;
+      filter: drop-shadow(0 2px 4px rgba(0,0,0,0.7));
+      transition: transform 0.2s linear;
+    }
+
+    @media (max-width: 768px) {
+      .top-widget { display: none; }
+      .sidebar { top: auto; bottom: 0; left: 0; right: 0; width: 100%; max-width: 100%; height: 55vh; border-radius: 16px 16px 0 0; }
+    }
+  </style>
+</head>
+<body>
+
+  <div id="map"></div>
+
+  <div class="top-bar">
+    <div class="brand-search">
+      <div class="brand-logo">✈️ SKYRADAR</div>
+      <input type="text" id="searchInput" placeholder="Flug, Kennzeichen, Typ (z.B. DLH, A320)..." autocomplete="off" />
+      <div id="searchResults"></div>
+    </div>
+
+    <div class="stats-bar">
+      <div class="stat-pill">Sichtbar: <span id="statCount">0</span></div>
+      <div class="stat-pill">Höchster: <span id="statAlt">-</span></div>
+      <div class="stat-pill">Schnellster: <span id="statSpeed">-</span></div>
+      <button class="btn-control" id="btnFilterMil" onclick="toggleMilFilter()">🪖 Nur Militär</button>
+      <button class="btn-control" id="btnTheme" onclick="toggleMapTheme()">☀️ Helle Karte</button>
+    </div>
+  </div>
+
+  <div class="top-widget" id="topWidget">
+    <div class="widget-header">
+      <span>🔥 Top-Flüge im Radar</span>
+      <span style="font-size:10px; color:#94a3b8;">LIVE</span>
+    </div>
+    <div id="topFlightsList">Lade Top-Flüge...</div>
+  </div>
+
+  <div class="sidebar" id="flightSidebar">
+    <div class="sidebar-header">
+      <div>
+        <div class="flight-title" id="sbCallsign">-</div>
+        <div class="flight-sub" id="sbReg">Kennzeichen: - • ICAO: -</div>
+      </div>
+      <button class="close-btn" onclick="closeSidebar()">✕</button>
+    </div>
+    <div class="sidebar-body">
+      <div class="plane-banner">
+        <div style="font-size: 36px; margin-bottom: 4px;">✈️</div>
+        <div style="font-weight: 700; font-size: 16px; color: #facc15;" id="sbType">Unbekannter Typ</div>
+        <div style="font-size: 12px; color: #94a3b8;" id="sbCategory">Kategorie: -</div>
+      </div>
+
+      <div class="grid-2">
+        <div class="data-box">
+          <div class="data-label">Flughöhe (Baro)</div>
+          <div class="data-val" id="sbAltFt">-</div>
+          <div class="data-sub" id="sbAltM">-</div>
+        </div>
+        <div class="data-box">
+          <div class="data-label">Geschwindigkeit</div>
+          <div class="data-val" id="sbSpeedKts">-</div>
+          <div class="data-sub" id="sbSpeedKmh">-</div>
+        </div>
+        <div class="data-box">
+          <div class="data-label">Steig-/Sinkrate</div>
+          <div class="data-val" id="sbVrate">-</div>
+          <div class="data-sub">Vertikal</div>
+        </div>
+        <div class="data-box">
+          <div class="data-label">Kurs (Track)</div>
+          <div class="data-val" id="sbTrack">-</div>
+          <div class="data-sub" id="sbSquawk">Squawk: -</div>
+        </div>
+        <div class="data-box">
+          <div class="data-label">Breitengrad</div>
+          <div class="data-val" id="sbLat">-</div>
+          <div class="data-sub">Latitude</div>
+        </div>
+        <div class="data-box">
+          <div class="data-label">Längengrad</div>
+          <div class="data-val" id="sbLon">-</div>
+          <div class="data-sub">Longitude</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    function initRadar() {
+      const cartoHost = 'https://' + ['basemaps', 'cartocdn', 'com'].join('.');
+      const STYLES = {
+        dark: cartoHost + '/gl/dark-matter-gl-style/style.json',
+        light: cartoHost + '/gl/positron-gl-style/style.json'
+      };
+
+      const adsbHost = 'https://' + ['api', 'adsb', 'lol'].join('.');
+
+      let isDarkTheme = true;
+      let onlyMilitary = false;
+      let allFlights = new Array();
+      let markers = {};
+      let selectedHex = null;
+
+      const map = new maplibregl.Map({
+        container: 'map',
+        style: STYLES.dark,
+        center: [10.45, 51.16],
+        zoom: 5.5
+      });
+
+      map.addControl(new maplibregl.NavigationControl(), 'bottom-right');
+
+      window.toggleMapTheme = function() {
+        isDarkTheme = !isDarkTheme;
+        map.setStyle(isDarkTheme ? STYLES.dark : STYLES.light);
+        const btn = document.getElementById('btnTheme');
+        btn.textContent = isDarkTheme ? '☀️ Helle Karte' : '🌙 Dunkle Karte';
+      };
+
+      window.toggleMilFilter = function() {
+        onlyMilitary = !onlyMilitary;
+        const btn = document.getElementById('btnFilterMil');
+        btn.classList.toggle('active', onlyMilitary);
+        renderFlights();
+      };
+
+      window.closeSidebar = function() {
+        selectedHex = null;
+        document.getElementById('flightSidebar').style.display = 'none';
+      };
+
+      async function fetchFlights() {
+        const center = map.getCenter();
+        const url = adsbHost + '/v2/lat/' + center.lat.toFixed(2) + '/lon/' + center.lng.toFixed(2) + '/dist/250';
+
+        try {
+          const res = await fetch(url);
+          if (!res.ok) throw new Error('API nicht erreichbar');
+          const data = await res.json();
+          allFlights = Array.isArray(data.ac) ? data.ac : new Array();
+          renderFlights();
+        } catch (err) {
+          console.warn('Fehler beim Laden der Flugdaten:', err);
+          const listEl = document.getElementById('topFlightsList');
+          listEl.textContent = 'Verbindung wird wiederhergestellt...';
+        }
+      }
+
+      function isMilitary(ac) {
+        return Boolean(ac.dbFlags && (ac.dbFlags & 1));
+      }
+
+      function renderFlights() {
+        const filtered = allFlights.filter(ac => {
+          if (typeof ac.lat !== 'number' || typeof ac.lon !== 'number') return false;
+          if (onlyMilitary && !isMilitary(ac)) return false;
+          return true;
+        });
+
+        const activeHexes = new Set();
+        let maxAlt = 0;
+        let maxAltCallsign = '-';
+        let maxSpeed = 0;
+        let maxSpeedCallsign = '-';
+
+        filtered.forEach(ac => {
+          const hex = ac.hex;
+          activeHexes.add(hex);
+
+          const callsign = (ac.flight || ac.r || hex).trim();
+          const alt = typeof ac.alt_baro === 'number' ? ac.alt_baro : 0;
+          const speed = typeof ac.gs === 'number' ? ac.gs : 0;
+          const track = typeof ac.track === 'number' ? ac.track : 0;
+          const mil = isMilitary(ac);
+
+          if (alt > maxAlt) {
+            maxAlt = alt;
+            maxAltCallsign = callsign + ' (' + alt.toLocaleString('de-DE') + ' ft)';
+          }
+          if (speed > maxSpeed) {
+            maxSpeed = speed;
+            maxSpeedCallsign = callsign + ' (' + Math.round(speed) + ' kts)';
+          }
+
+          if (!markers[hex]) {
+            const el = document.createElement('div');
+el.className = 'plane-marker';
+
+const planeIcon = document.createElement('span');
+planeIcon.textContent = mil ? '🛩️' : '✈️';
+el.appendChild(planeIcon);
+            el.title = callsign + ' (' + (ac.t || '?') + ')';
+            el.addEventListener('click', (e) => {
+              e.stopPropagation();
+              openSidebar(ac);
+            });
+
+            markers[hex] = new maplibregl.Marker({ element: el })
+              .setLngLat([ac.lon, ac.lat])
+              .addTo(map);
+          } else {
+            markers[hex].setLngLat([ac.lon, ac.lat]);
+          }
+
+          const el = markers[hex].getElement();
+          el.querySelector('span').style.transform =
+    'rotate(' + (track - 45) + 'deg)';
+          el.style.filter = hex === selectedHex
+            ? 'drop-shadow(0 0 8px #facc15)'
+            : 'drop-shadow(0 2px 4px rgba(0,0,0,0.7))';
+
+          if (hex === selectedHex) {
+            updateSidebarData(ac);
+          }
+        });
+
+        Object.keys(markers).forEach(hex => {
+          if (!activeHexes.has(hex)) {
+            markers[hex].remove();
+            delete markers[hex];
+          }
+        });
+
+        document.getElementById('statCount').textContent = filtered.length;
+        document.getElementById('statAlt').textContent = maxAlt > 0 ? maxAltCallsign : '-';
+        document.getElementById('statSpeed').textContent = maxSpeed > 0 ? maxSpeedCallsign : '-';
+
+        updateTopWidget(filtered);
+      }
+
+      function updateTopWidget(flights) {
+        const listEl = document.getElementById('topFlightsList');
+        listEl.innerHTML = '';
+
+        const top5 = flights.slice()
+          .filter(ac => typeof ac.alt_baro === 'number')
+          .sort((a, b) => b.alt_baro - a.alt_baro)
+          .slice(0, 5);
+
+        if (top5.length === 0) {
+          listEl.textContent = 'Keine aktiven Flüge im Bereich.';
+          return;
+        }
+
+        top5.forEach(ac => {
+          const callsign = (ac.flight || ac.r || ac.hex).trim();
+          const type = ac.t || 'N/A';
+          const mil = isMilitary(ac);
+
+          const row = document.createElement('div');
+          row.className = 'top-flight-row';
+          row.onclick = () => selectFlightByHex(ac.hex);
+
+          const left = document.createElement('div');
+          const title = document.createElement('strong');
+          title.textContent = callsign;
+
+          const sub = document.createElement('div');
+          sub.style.fontSize = '10px';
+          sub.style.color = '#94a3b8';
+          sub.textContent = ac.alt_baro.toLocaleString('de-DE') + ' ft • ' + Math.round(ac.gs || 0) + ' kts';
+
+          left.appendChild(title);
+          left.appendChild(sub);
+
+          const badge = document.createElement('span');
+          badge.className = mil ? 'badge-type badge-mil' : 'badge-type';
+          badge.textContent = (mil ? 'MIL ' : '') + type;
+
+          row.appendChild(left);
+          row.appendChild(badge);
+          listEl.appendChild(row);
+        });
+      }
+
+      window.selectFlightByHex = function(hex) {
+        const ac = allFlights.find(f => f.hex === hex);
+        if (ac) {
+          openSidebar(ac);
+          map.flyTo({ center: [ac.lon, ac.lat], zoom: 8 });
+        }
+      };
+
+      function openSidebar(ac) {
+        selectedHex = ac.hex;
+        updateSidebarData(ac);
+        document.getElementById('flightSidebar').style.display = 'flex';
+      }
+
+      function updateSidebarData(ac) {
+        const callsign = (ac.flight || 'Unbekannt').trim();
+        const reg = ac.r || 'Unbekannt';
+        const hex = (ac.hex || '-').toUpperCase();
+        const mil = isMilitary(ac);
+
+        document.getElementById('sbCallsign').textContent = callsign;
+        document.getElementById('sbReg').textContent = 'Kennzeichen: ' + reg + ' • ICAO: ' + hex;
+        document.getElementById('sbType').textContent = ac.desc || ac.t || 'Unbekannter Flugzeugtyp';
+        document.getElementById('sbCategory').textContent = mil ? 'Kategorie: Militärflugzeug' : 'Kategorie: ' + (ac.category || 'Zivilluftfahrt');
+
+        if (typeof ac.alt_baro === 'number') {
+          document.getElementById('sbAltFt').textContent = ac.alt_baro.toLocaleString('de-DE') + ' ft';
+          document.getElementById('sbAltM').textContent = Math.round(ac.alt_baro * 0.3048).toLocaleString('de-DE') + ' m';
+        } else {
+          document.getElementById('sbAltFt').textContent = ac.alt_baro === 'ground' ? 'Am Boden' : '-';
+          document.getElementById('sbAltM').textContent = '-';
+        }
+
+        if (typeof ac.gs === 'number') {
+          document.getElementById('sbSpeedKts').textContent = Math.round(ac.gs) + ' kts';
+          document.getElementById('sbSpeedKmh').textContent = Math.round(ac.gs * 1.852) + ' km/h';
+        } else {
+          document.getElementById('sbSpeedKts').textContent = '-';
+          document.getElementById('sbSpeedKmh').textContent = '-';
+        }
+
+        const vrate = typeof ac.baro_rate === 'number' ? (ac.baro_rate > 0 ? '+' : '') + ac.baro_rate + ' ft/min' : '0 ft/min';
+        document.getElementById('sbVrate').textContent = vrate;
+
+        document.getElementById('sbTrack').textContent = typeof ac.track === 'number' ? Math.round(ac.track) + '°' : '-';
+        document.getElementById('sbSquawk').textContent = 'Squawk: ' + (ac.squawk || '-');
+        document.getElementById('sbLat').textContent = typeof ac.lat === 'number' ? ac.lat.toFixed(4) : '-';
+        document.getElementById('sbLon').textContent = typeof ac.lon === 'number' ? ac.lon.toFixed(4) : '-';
+      }
+
+      const searchInput = document.getElementById('searchInput');
+      const searchResults = document.getElementById('searchResults');
+
+      searchInput.addEventListener('input', () => {
+        const q = searchInput.value.trim().toLowerCase();
+        searchResults.innerHTML = '';
+
+        if (!q) {
+          searchResults.style.display = 'none';
+          return;
+        }
+
+        const matches = allFlights.filter(ac => {
+          const cs = (ac.flight || '').toLowerCase();
+          const reg = (ac.r || '').toLowerCase();
+          const type = (ac.t || '').toLowerCase();
+          const hex = (ac.hex || '').toLowerCase();
+          return cs.includes(q) || reg.includes(q) || type.includes(q) || hex.includes(q);
+        }).slice(0, 10);
+
+        if (matches.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'search-item';
+          empty.style.color = '#94a3b8';
+          empty.textContent = 'Keine Treffer gefunden';
+          searchResults.appendChild(empty);
+        } else {
+          matches.forEach(ac => {
+            const cs = (ac.flight || ac.r || ac.hex).trim();
+            const item = document.createElement('div');
+            item.className = 'search-item';
+            item.onclick = () => {
+              searchResults.style.display = 'none';
+              searchInput.value = '';
+              selectFlightByHex(ac.hex);
+            };
+
+            const left = document.createElement('span');
+            const b = document.createElement('strong');
+            b.textContent = cs;
+            left.appendChild(b);
+            left.appendChild(document.createTextNode(' (' + (ac.r || '-') + ')'));
+
+            const badge = document.createElement('span');
+            badge.className = 'badge-type';
+            badge.textContent = ac.t || 'N/A';
+
+            item.appendChild(left);
+            item.appendChild(badge);
+            searchResults.appendChild(item);
+          });
+        }
+        searchResults.style.display = 'block';
+      });
+
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('.brand-search')) {
+          searchResults.style.display = 'none';
+        }
+      });
+
+      map.on('moveend', fetchFlights);
+
+      map.on('load', () => {
+        fetchFlights();
+        setInterval(fetchFlights, 15000);
+      });
+    }
