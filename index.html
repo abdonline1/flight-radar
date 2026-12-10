@@ -4,19 +4,10 @@
   <meta charset="UTF-8" />
   <title>SkyRadar Live – Flight Tracker</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <script>
-    const cdn = 'https://' + ['unpkg', 'com'].join('.') + '/maplibre-gl@4.7.1/dist';
-
-    const css = document.createElement('link');
-    css.rel = 'stylesheet';
-    css.href = cdn + '/maplibre-gl.css';
-    document.head.appendChild(css);
-
-    const js = document.createElement('script');
-    js.src = cdn + '/maplibre-gl.js';
-    js.onload = () => initRadar();
-    document.head.appendChild(js);
-  </script>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
+  />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body { background: #0b0f19; color: #007af5; overflow: hidden; }
@@ -222,7 +213,8 @@
       </div>
     </div>
   </div>
-  <script>
+ <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+ <script>
     function initRadar() {
       const cartoHost = 'https://' + ['basemaps', 'cartocdn', 'com'].join('.');
       const STYLES = {
@@ -265,25 +257,51 @@
         selectedHex = null;
         document.getElementById('flightSidebar').style.display = 'none';
       };
+      
+async function fetchFlights() {
+  const url = 'https://opensky-network.org/api/states/all';
 
-      async function fetchFlights() {
-        const center = map.getCenter();
-        const url = adsbHost + '/v2/lat/' + center.lat.toFixed(2) + '/lon/' + center.lng.toFixed(2) + '/dist/250';
+  try {
+    const res = await fetch(url);
 
-        try {
-          const res = await fetch(url);
-          if (!res.ok) throw new Error('API nicht erreichbar');
-          const data = await res.json();
-          allFlights = Array.isArray(data.ac) ? data.ac : new Array();
-          renderFlights();
-        } catch (err) {
-          console.warn('Fehler beim Laden der Flugdaten:', err);
-          const listEl = document.getElementById('topFlightsList');
-          listEl.textContent = 'Verbindung wird wiederhergestellt...';
-        }
-      }
+    if (!res.ok) {
+      throw new Error('API nicht erreichbar: ' + res.status);
+    }
 
-      function isMilitary(ac) {
+    const data = await res.json();
+
+    const states = Array.isArray(data.states) ? data.states : [];
+
+    // OpenSky-Daten in das bisherige Flugzeug-Format umwandeln
+    allFlights = states
+      .filter(f => f[5] !== null && f[6] !== null)
+      .map(f => ({
+        hex: f[0],
+        flight: f[1] ? f[1].trim() : '',
+        lat: f[6],
+        lon: f[5],
+        alt_baro: f[7],
+        gs: f[9],
+        track: f[10],
+        baro_rate: f[11],
+        on_ground: f[8],
+        squawk: f[14]
+      }));
+
+    renderFlights();
+
+  } catch (err) {
+    console.warn('Fehler beim Laden der Flugdaten:', err);
+
+    const listEl = document.getElementById('topFlightsList');
+
+    if (listEl) {
+      listEl.textContent = 'Verbindung wird wiederhergestellt...';
+    }
+  }
+}
+
+function isMilitary(ac) {
         return Boolean(ac.dbFlags && (ac.dbFlags & 1));
       }
 
@@ -523,8 +541,17 @@ el.appendChild(planeIcon);
 
       map.on('moveend', fetchFlights);
 
+    
       map.on('load', () => {
-        fetchFlights();
-        setInterval(fetchFlights, 15000);
-      });
-    }
+  fetchFlights();
+  setInterval(fetchFlights, 60000);
+});
+
+} // Ende der Funktion initRadar
+
+// Radar starten
+initRadar();
+  </script>
+
+</body>
+</html>
