@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link
     rel="stylesheet"
-    href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"
+    href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"
   />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -213,8 +213,9 @@
       </div>
     </div>
   </div>
- <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
- <script>
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js
+"></script>
+  <script>
     function initRadar() {
       const cartoHost = 'https://' + ['basemaps', 'cartocdn', 'com'].join('.');
       const STYLES = {
@@ -222,13 +223,14 @@
         light: cartoHost + '/gl/positron-gl-style/style.json'
       };
 
-      const adsbHost = 'https://' + ['api', 'adsb', 'lol'].join('.');
+      const adsbHost = 'https://api.adsb.lol';
 
       let isDarkTheme = true;
       let onlyMilitary = false;
-      let allFlights = new Array();
-      let markers = {};
+      let allFlights = [];
+      let markers = {}
       let selectedHex = null;
+      let isFetching = false;
 
       const map = new maplibregl.Map({
         container: 'map',
@@ -257,51 +259,51 @@
         selectedHex = null;
         document.getElementById('flightSidebar').style.display = 'none';
       };
-      
-async function fetchFlights() {
-  const url = 'https://opensky-network.org/api/states/all';
 
-  try {
-    const res = await fetch(url);
+      function getMapRadiusNm() {
+        const bounds = map.getBounds();
+        const center = map.getCenter();
+        const ne = bounds.getNorthEast();
+        const R = 3440.065;
+        const dLat = (ne.lat - center.lat) * Math.PI / 180;
+        const dLon = (ne.lng - center.lng) * Math.PI / 180;
+        const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                  Math.cos(center.lat * Math.PI / 180) * Math.cos(ne.lat * Math.PI / 180) *
+                  Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        return Math.min(250, Math.max(25, Math.round(R * c)));
+      }
 
-    if (!res.ok) {
-      throw new Error('API nicht erreichbar: ' + res.status);
-    }
+      async function fetchFlights() {
+        if (isFetching) return;
+        isFetching = true;
 
-    const data = await res.json();
+        const center = map.getCenter();
+        const radius = getMapRadiusNm();
+        const url = `${adsbHost}/v2/lat/${center.lat.toFixed(4)}/lon/${center.lng.toFixed(4)}/dist/${radius}`;
 
-    const states = Array.isArray(data.states) ? data.states : [];
+        try {
+          const res = await fetch(url);
+          if (!res.ok) {
+            throw new Error('API nicht erreichbar: ' + res.status);
+          }
 
-    // OpenSky-Daten in das bisherige Flugzeug-Format umwandeln
-    allFlights = states
-      .filter(f => f[5] !== null && f[6] !== null)
-      .map(f => ({
-        hex: f[0],
-        flight: f[1] ? f[1].trim() : '',
-        lat: f[6],
-        lon: f[5],
-        alt_baro: f[7],
-        gs: f[9],
-        track: f[10],
-        baro_rate: f[11],
-        on_ground: f[8],
-        squawk: f[14]
-      }));
+          const data = await res.json();
+          allFlights = Array.isArray(data.ac) ? data.ac : [];
+          renderFlights();
 
-    renderFlights();
+        } catch (err) {
+          console.warn('Fehler beim Laden der Flugdaten:', err);
+          const listEl = document.getElementById('topFlightsList');
+          if (listEl && allFlights.length === 0) {
+            listEl.textContent = 'Verbindung wird wiederhergestellt...';
+          }
+        } finally {
+          isFetching = false;
+        }
+      }
 
-  } catch (err) {
-    console.warn('Fehler beim Laden der Flugdaten:', err);
-
-    const listEl = document.getElementById('topFlightsList');
-
-    if (listEl) {
-      listEl.textContent = 'Verbindung wird wiederhergestellt...';
-    }
-  }
-}
-
-function isMilitary(ac) {
+      function isMilitary(ac) {
         return Boolean(ac.dbFlags && (ac.dbFlags & 1));
       }
 
@@ -339,11 +341,13 @@ function isMilitary(ac) {
 
           if (!markers[hex]) {
             const el = document.createElement('div');
-el.className = 'plane-marker';
+            el.className = 'plane-marker';
 
-const planeIcon = document.createElement('span');
-planeIcon.textContent = mil ? '🛩️' : '✈️';
-el.appendChild(planeIcon);
+            const planeIcon = document.createElement('span');
+            planeIcon.textContent = mil ? '🛩️' : '✈️';
+            planeIcon.style.display = 'inline-block';
+            el.appendChild(planeIcon);
+
             el.title = callsign + ' (' + (ac.t || '?') + ')';
             el.addEventListener('click', (e) => {
               e.stopPropagation();
@@ -358,8 +362,7 @@ el.appendChild(planeIcon);
           }
 
           const el = markers[hex].getElement();
-          el.querySelector('span').style.transform =
-    'rotate(' + (track - 45) + 'deg)';
+          el.querySelector('span').style.transform = 'rotate(' + (track - 45) + 'deg)';
           el.style.filter = hex === selectedHex
             ? 'drop-shadow(0 0 8px #facc15)'
             : 'drop-shadow(0 2px 4px rgba(0,0,0,0.7))';
@@ -382,7 +385,6 @@ el.appendChild(planeIcon);
 
         updateTopWidget(filtered);
       }
-
       function updateTopWidget(flights) {
         const listEl = document.getElementById('topFlightsList');
         listEl.innerHTML = '';
@@ -541,17 +543,13 @@ el.appendChild(planeIcon);
 
       map.on('moveend', fetchFlights);
 
-    
       map.on('load', () => {
-  fetchFlights();
-  setInterval(fetchFlights, 40000);
-});
+        fetchFlights();
+        setInterval(fetchFlights, 5000);
+      });
+    }
 
-} // Ende der Funktion initRadar
-
-// Radar starten
-initRadar();
+    initRadar();
   </script>
-
 </body>
 </html>
