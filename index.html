@@ -223,12 +223,12 @@
         light: cartoHost + '/gl/positron-gl-style/style.json'
       };
 
-      const adsbHost = 'https://api.airplanes.live';
+            const OPENSKY_URL = 'https://' + ['opensky-network', 'org'].join('.') + '/api/states/all';
 
       let isDarkTheme = true;
       let onlyMilitary = false;
       let allFlights = [];
-      let markers = {}
+      let markers = {};
       let selectedHex = null;
       let isFetching = false;
 
@@ -236,7 +236,7 @@
         container: 'map',
         style: STYLES.dark,
         center: [10.45, 51.16],
-        zoom: 5.5
+        zoom: 3
       });
 
       map.addControl(new maplibregl.NavigationControl(), 'bottom-right');
@@ -260,36 +260,38 @@
         document.getElementById('flightSidebar').style.display = 'none';
       };
 
-      function getMapRadiusNm() {
-        const bounds = map.getBounds();
-        const center = map.getCenter();
-        const ne = bounds.getNorthEast();
-        const R = 3440.065;
-        const dLat = (ne.lat - center.lat) * Math.PI / 180;
-        const dLon = (ne.lng - center.lng) * Math.PI / 180;
-        const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-                  Math.cos(center.lat * Math.PI / 180) * Math.cos(ne.lat * Math.PI / 180) *
-                  Math.sin(dLon / 2) * Math.sin(dLon / 2);
-        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        return Math.min(250, Math.max(25, Math.round(R * c)));
-      }
-
       async function fetchFlights() {
         if (isFetching) return;
         isFetching = true;
 
-        const center = map.getCenter();
-        const radius = getMapRadiusNm();
-        const url = `${adsbHost}/v2/point/${center.lat.toFixed(4)}/${center.lng.toFixed(4)}/${radius}`;
-
         try {
-          const res = await fetch(url);
+          const res = await fetch(OPENSKY_URL);
           if (!res.ok) {
             throw new Error('API nicht erreichbar: ' + res.status);
           }
 
           const data = await res.json();
-          allFlights = Array.isArray(data.ac) ? data.ac : [];
+          const states = Array.isArray(data.states) ? data.states : [];
+
+          allFlights = states
+            .filter(s => typeof s[5] === 'number' && typeof s[6] === 'number' && !s[8])
+            .map(s => ({
+              hex: s[0],
+              flight: (s[1] || s[0] || '').trim(),
+              r: s[2] || '-',
+              lon: s[5],
+              lat: s[6],
+              alt_baro: typeof s[7] === 'number' ? Math.round(s[7] * 3.28084) : 0,
+              gs: typeof s[9] === 'number' ? Math.round(s[9] * 1.94384) : 0,
+              track: typeof s[10] === 'number' ? s[10] : 0,
+              baro_rate: typeof s[11] === 'number' ? Math.round(s[11] * 196.85) : 0,
+              squawk: s[14] || '-',
+              t: 'LIVE',
+              desc: 'Herkunft: ' + (s[2] || 'Unbekannt'),
+              category: 'Zivilluftfahrt',
+              dbFlags: 0
+            }));
+
           renderFlights();
 
         } catch (err) {
@@ -307,12 +309,14 @@
         return Boolean(ac.dbFlags && (ac.dbFlags & 1));
       }
 
-      function renderFlights() {
+           function renderFlights() {
+        const bounds = map.getBounds();
         const filtered = allFlights.filter(ac => {
           if (typeof ac.lat !== 'number' || typeof ac.lon !== 'number') return false;
           if (onlyMilitary && !isMilitary(ac)) return false;
-          return true;
-        });
+          return bounds.contains([ac.lon, ac.lat]);
+        }).slice(0, 400);
+
 
         const activeHexes = new Set();
         let maxAlt = 0;
@@ -541,11 +545,11 @@
         }
       });
 
-      map.on('moveend', fetchFlights);
+            map.on('moveend', renderFlights);
 
-      map.on('load', () => {
+                map.on('load', () => {
         fetchFlights();
-        setInterval(fetchFlights, 5000);
+        setInterval(fetchFlights, 15000);
       });
     }
 
